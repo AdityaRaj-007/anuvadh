@@ -100,6 +100,15 @@ def complete_lookup(session, turn_id, result):
     session["lookup"] = {"turn_id": turn_id, **result}
 
 
+def save_translations(session, turn_id, translations):
+    if not session or session["expires_at"] <= now() or not translations:
+        return
+    for turn in session["turns"]:
+        if turn["id"] == turn_id:
+            turn["translations"] = {**turn.get("translations", {}), **translations}
+            return
+
+
 class MemorySessions:
     def __init__(self):
         self.sessions = {}

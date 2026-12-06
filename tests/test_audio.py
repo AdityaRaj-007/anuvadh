@@ -29,7 +29,9 @@ class AudioTransport(unittest.TestCase):
 
         with patch("server.app.CLOUD", True), patch(
             "server.app.transcribe", side_effect=stub_transcribe,
-        ), patch("server.app.gemini_lookup", side_effect=demo_lookup):
+        ), patch("server.app.gemini_lookup", side_effect=demo_lookup), patch(
+            "server.app.gemini_translate", return_value={"en-IN": "Order missing"},
+        ):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, self.customer["token"])
                 self.assertEqual(socket.receive_json(), {
@@ -45,6 +47,7 @@ class AudioTransport(unittest.TestCase):
             headers={"Authorization": f"Bearer {self.rep['token']}"},
         ).json()
         self.assertEqual(state["turns"][0]["text"], "Order missing")
+        self.assertEqual(state["turns"][0]["translations"]["en-IN"], "Order missing")
         self.assertEqual(state["lookup"]["status"], "ready")
 
     def test_saves_voice_transcript_longer_than_the_typed_turn_limit(self):
@@ -57,7 +60,9 @@ class AudioTransport(unittest.TestCase):
 
         with patch("server.app.CLOUD", True), patch(
             "server.app.transcribe", side_effect=stub_transcribe,
-        ), patch("server.app.gemini_lookup", side_effect=demo_lookup):
+        ), patch("server.app.gemini_lookup", side_effect=demo_lookup), patch(
+            "server.app.gemini_translate", return_value={},
+        ):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, self.customer["token"])
                 self.assertEqual(socket.receive_json()["type"], "ready")
@@ -83,6 +88,8 @@ class AudioTransport(unittest.TestCase):
 
         with patch("server.app.CLOUD", True), patch(
             "server.app.transcribe", side_effect=stub_transcribe,
+        ), patch("server.app.gemini_lookup", side_effect=demo_lookup), patch(
+            "server.app.gemini_translate", return_value={},
         ):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, self.customer["token"])

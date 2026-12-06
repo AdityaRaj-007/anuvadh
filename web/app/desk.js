@@ -348,10 +348,14 @@ export default function CallDesk({ role }) {
             <div className="panel-title"><h2>Conversation</h2></div>
             <div className="turns" ref={transcript} role="log" aria-label="Transcript turns" aria-live="polite">
               {!state?.turns.length && !mic.preview && <p className="empty">Conversation turns will appear here.</p>}
-              {state?.turns.map(turn => <article className={'turn ' + turn.speaker} key={turn.id}>
-                <div><strong>{turn.speaker === role ? 'You' : turn.speaker === 'rep' ? 'QuickBite Support' : 'Customer'}</strong>
-                  <small>{LANGUAGES[turn.language]}</small></div><p lang={turn.language}>{turn.text}</p>
-              </article>)}
+              {state?.turns.map(turn => {
+                const translated = turn.language !== language ? turn.translations?.[language] : null;
+                const displayLanguage = translated ? language : turn.language;
+                return <article className={'turn ' + turn.speaker} key={turn.id}>
+                  <div><strong>{turn.speaker === role ? 'You' : turn.speaker === 'rep' ? 'QuickBite Support' : 'Customer'}</strong>
+                    <small>{LANGUAGES[displayLanguage]}</small></div><p lang={displayLanguage}>{translated || turn.text}</p>
+                </article>;
+              })}
               {mic.preview && <p className="interim" lang={language}>{mic.preview}</p>}
             </div>
             <div className="compose">

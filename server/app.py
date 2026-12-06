@@ -18,10 +18,11 @@ from .cases import record_case_action
 from .evidence import CUSTOMERS, GoogleEvidence, SampleEvidence
 from .sessions import (
     FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup,
-    join_session, new_session, now, snapshot,
+    join_session, new_session, now, save_translations, snapshot,
 )
 from .settings import CLOUD, LANGUAGES, env
 from .speech import MAX_AUDIO_SECONDS, transcribe
+from .translate import demo_translate, gemini_translate
 
 logger = logging.getLogger(__name__)
 CODE = re.compile(r"[A-Z2-7]{8}")
@@ -148,19 +149,36 @@ async def record_turn(code, token, body):
     return turn, lookup
 
 
-async def run_lookup(code, turn, lookup):
-    if lookup is None:
-        return
+async def fetch_lookup(lookup):
     provider = gemini_lookup if CLOUD else demo_lookup
     try:
         async with asyncio.timeout(18):
-            result = await provider(app.state.evidence, *lookup)
+            return await provider(app.state.evidence, *lookup)
     except Exception as error:
         logger.warning("Evidence lookup failed (%s)", type(error).__name__)
-        result = {"status": "error", "evidence": [], "suggestion": None}
-    await app.state.sessions.change(
-        code, lambda session: complete_lookup(session, turn["id"], result),
-    )
+        return {"status": "error", "evidence": [], "suggestion": None}
+
+
+async def fetch_translations(turn):
+    translator = gemini_translate if CLOUD else demo_translate
+    try:
+        async with asyncio.timeout(12):
+            return await translator(turn["text"], turn["language"])
+    except Exception as error:
+        logger.warning("Turn translation failed (%s)", type(error).__name__)
+        return {}
+
+
+async def run_lookup(code, turn, lookup):
+    if lookup is None:
+        return
+    result, translations = await asyncio.gather(fetch_lookup(lookup), fetch_translations(turn))
+
+    def apply(session):
+        complete_lookup(session, turn["id"], result)
+        save_translations(session, turn["id"], translations)
+
+    await app.state.sessions.change(code, apply)
 
 
 @app.post("/api/calls/{code}/turns")

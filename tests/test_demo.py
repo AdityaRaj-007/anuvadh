@@ -5,9 +5,9 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from server.agent import result
+from server.agent import demo_lookup, result
 from server.app import app
-from server.sessions import MemorySessions, append_turn, complete_lookup, new_session
+from server.sessions import MemorySessions, append_turn, complete_lookup, new_session, save_translations
 
 
 class DemoFlow(unittest.TestCase):
@@ -255,6 +255,30 @@ class DemoFlow(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/calls/{rep['code']}").status_code, 401)
         self.assertEqual(self.client.post("/api/join", json={"code": rep["code"]}).status_code, 409)
 
+    def test_demo_turn_translation_populates_other_languages(self):
+        rep, customer = self.pair("QB-C101")
+        self.assertEqual(self.post(customer, "ನನ್ನ ಆರ್ಡರ್ ಬಂದಿಲ್ಲ.").status_code, 200)
+        turn = self.view(rep)["turns"][0]
+        self.assertEqual(turn["text"], "ನನ್ನ ಆರ್ಡರ್ ಬಂದಿಲ್ಲ.")
+        self.assertEqual(turn["translations"]["en-IN"], "My order hasn't arrived.")
+        self.assertEqual(turn["translations"]["hi-IN"], "मेरा ऑर्डर अभी तक नहीं आया है।")
+
+    def test_cloud_translation_runs_for_turns_and_tolerates_errors(self):
+        rep, customer = self.pair("QB-C102")
+        with patch("server.app.CLOUD", True), patch(
+            "server.app.gemini_lookup", side_effect=demo_lookup,
+        ), patch(
+            "server.app.gemini_translate", return_value={"hi-IN": "मैं जांच करूंगा।", "kn-IN": "ನಾನು ಪರಿಶೀಲಿಸುತ್ತೇನೆ.", "te-IN": "నేను తనిఖీ చేస్తాను."},
+        ):
+            self.assertEqual(self.post(rep, "I will check.").status_code, 200)
+        rep_turn = self.view(customer)["turns"][0]
+        self.assertEqual(rep_turn["translations"]["hi-IN"], "मैं जांच करूंगा।")
+        with patch("server.app.CLOUD", True), patch(
+            "server.app.gemini_lookup", side_effect=demo_lookup,
+        ), patch("server.app.gemini_translate", side_effect=TimeoutError()):
+            self.assertEqual(self.post(customer, "My order didn't arrive.").status_code, 200)
+        self.assertEqual(len(self.view(rep)["turns"]), 2)
+
 
 class EvidenceResult(unittest.TestCase):
     def test_unmatched_order_shows_next_step_even_without_a_model_selection(self):
@@ -283,3 +307,16 @@ class ConcurrentLookups(unittest.IsolatedAsyncioTestCase):
             sessions.change("DEMO2222", lambda call: complete_lookup(call, "old", {"status": "error"})),
         )
         self.assertEqual((await sessions.get("DEMO2222"))["lookup"], {"turn_id": "new", "status": "ready"})
+
+    async def test_save_translations_merges_without_overwriting_other_turns(self):
+        sessions = MemorySessions()
+        token = "customer-token"
+        session = new_session("QB-C101", "kn-IN", "rep-token")
+        from server.sessions import join_session
+        join_session(session, token)
+        await sessions.create("DEMO3333", session)
+        await sessions.change("DEMO3333", lambda call: append_turn(call, token, {"id": "t1", "language": "kn-IN", "text": "hi"}))
+        await sessions.change("DEMO3333", lambda call: save_translations(call, "t1", {"en-IN": "hi"}))
+        await sessions.change("DEMO3333", lambda call: save_translations(call, "t1", {"hi-IN": "नमस्ते"}))
+        stored = await sessions.get("DEMO3333")
+        self.assertEqual(stored["turns"][0]["translations"], {"en-IN": "hi", "hi-IN": "नमस्ते"})
